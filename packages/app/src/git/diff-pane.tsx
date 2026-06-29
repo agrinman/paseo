@@ -80,6 +80,8 @@ import { lineNumberGutterWidth } from "@/components/code-insets";
 import { useWebScrollViewScrollbar } from "@/components/use-web-scrollbar";
 import { GitActionsSplitButton } from "@/git/actions-split-button";
 import { BranchSwitcher } from "@/components/branch-switcher";
+import { DiffBaseRefSelector } from "@/git/diff-base-ref-selector";
+import { useDiffBaseRef } from "@/git/use-diff-base-ref";
 import { useGitActions } from "@/git/use-actions";
 import { useCheckoutGitActionsStore } from "@/git/actions-store";
 import { useToast } from "@/contexts/toast-context";
@@ -1779,16 +1781,27 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
   const { isGit, notGit, statusErrorMessage, baseRef, hasUncommittedChanges, currentBranchName } =
     statusState;
 
+  // The diff compares against the user's explicit override when set, otherwise the
+  // daemon-resolved default branch (origin/HEAD, then main/master).
+  const { effectiveBaseRef, selectedBaseRef, selectBaseRef } = useDiffBaseRef({
+    serverId,
+    workspaceId,
+    cwd,
+    defaultBaseRef: baseRef,
+    hasUncommittedChanges,
+    ignoreWhitespace: changesPreferences.hideWhitespace,
+  });
+
   const reviewDraftScopeKey = useMemo(
     () =>
       buildReviewDraftScopeKey({
         serverId,
         workspaceId,
         cwd,
-        baseRef,
+        baseRef: effectiveBaseRef,
         ignoreWhitespace: changesPreferences.hideWhitespace,
       }),
-    [baseRef, changesPreferences.hideWhitespace, cwd, serverId, workspaceId],
+    [effectiveBaseRef, changesPreferences.hideWhitespace, cwd, serverId, workspaceId],
   );
   const diffMode = useResolvedDiffMode({
     scopeKey: reviewDraftScopeKey,
@@ -1804,7 +1817,7 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
     serverId,
     cwd,
     mode: diffMode,
-    baseRef,
+    baseRef: effectiveBaseRef,
     ignoreWhitespace: changesPreferences.hideWhitespace,
     enabled: shouldEnableCheckoutDiff({ paneEnabled: enabled !== false, isGit }),
   });
@@ -1815,10 +1828,10 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
         workspaceId,
         cwd,
         mode: diffMode,
-        baseRef,
+        baseRef: effectiveBaseRef,
         ignoreWhitespace: changesPreferences.hideWhitespace,
       }),
-    [baseRef, changesPreferences.hideWhitespace, cwd, diffMode, serverId, workspaceId],
+    [effectiveBaseRef, changesPreferences.hideWhitespace, cwd, diffMode, serverId, workspaceId],
   );
 
   const handleSelectUncommitted = useCallback(() => {
@@ -1843,7 +1856,7 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
     diffFiles: files,
     cwd,
     mode: diffMode,
-    baseRef,
+    baseRef: effectiveBaseRef,
   });
   const workspaceAttachmentScopeKey = useMemo(
     () => buildWorkspaceAttachmentScopeKey({ serverId, workspaceId, cwd }),
@@ -2181,6 +2194,10 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
   const diffErrorMessage = diffPayloadError?.message ?? null;
   const prErrorMessage = computePrErrorMessage(githubFeaturesEnabled, prPayloadError);
   const baseRefLabel = useMemo(
+    () => computeBaseRefLabel(effectiveBaseRef, t("workspace.git.diff.base")),
+    [effectiveBaseRef, t],
+  );
+  const defaultBaseRefLabel = useMemo(
     () => computeBaseRefLabel(baseRef, t("workspace.git.diff.base")),
     [baseRef, t],
   );
@@ -2268,37 +2285,48 @@ export function GitDiffPane({ serverId, workspaceId, cwd, enabled }: GitDiffPane
       {isGit ? (
         <View style={styles.diffStatusContainer}>
           <View style={styles.diffStatusInner}>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                style={diffModeTriggerStyle}
-                testID="changes-diff-status"
-                accessibilityRole="button"
-                accessibilityLabel={t("workspace.git.diff.diffMode")}
-              >
-                <Text style={styles.diffStatusText} numberOfLines={1}>
-                  {diffMode === "uncommitted" ? uncommittedLabel : committedLabel}
-                </Text>
-                <ThemedChevronDown size={12} uniProps={foregroundMutedIconColorMapping} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" width={260} testID="changes-diff-status-menu">
-                <DropdownMenuItem
-                  testID="changes-diff-mode-uncommitted"
-                  selected={diffMode === "uncommitted"}
-                  onSelect={handleSelectUncommitted}
+            <View style={styles.diffModeRow}>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  style={diffModeTriggerStyle}
+                  testID="changes-diff-status"
+                  accessibilityRole="button"
+                  accessibilityLabel={t("workspace.git.diff.diffMode")}
                 >
-                  {uncommittedLabel}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  testID="changes-diff-mode-committed"
-                  selected={diffMode === "base"}
-                  description={committedDiffDescription}
-                  onSelect={handleSelectBase}
-                >
-                  {committedLabel}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <Text style={styles.diffStatusText} numberOfLines={1}>
+                    {diffMode === "uncommitted" ? uncommittedLabel : committedLabel}
+                  </Text>
+                  <ThemedChevronDown size={12} uniProps={foregroundMutedIconColorMapping} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" width={260} testID="changes-diff-status-menu">
+                  <DropdownMenuItem
+                    testID="changes-diff-mode-uncommitted"
+                    selected={diffMode === "uncommitted"}
+                    onSelect={handleSelectUncommitted}
+                  >
+                    {uncommittedLabel}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    testID="changes-diff-mode-committed"
+                    selected={diffMode === "base"}
+                    description={committedDiffDescription}
+                    onSelect={handleSelectBase}
+                  >
+                    {committedLabel}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <DiffBaseRefSelector
+                serverId={serverId}
+                cwd={cwd}
+                visible={diffMode === "base"}
+                triggerLabel={baseRefLabel}
+                selectedBaseRef={selectedBaseRef}
+                defaultBaseRefLabel={defaultBaseRefLabel}
+                onSelect={selectBaseRef}
+              />
+            </View>
             <View style={styles.diffStatusButtons}>
               {canUseSplitLayout ? (
                 <DiffLayoutToggleGroup
@@ -2374,6 +2402,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "space-between",
     paddingRight: theme.spacing[3],
+  },
+  diffModeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+    flexShrink: 1,
+    minWidth: 0,
   },
   diffModeTrigger: {
     flexDirection: "row",
